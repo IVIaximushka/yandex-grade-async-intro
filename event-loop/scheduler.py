@@ -1,10 +1,8 @@
 import functools
 import os
 import pickle
-import shutil
 import signal
 from datetime import datetime
-from typing import List
 
 import config
 from job import Job
@@ -32,12 +30,42 @@ class Scheduler:
         exit('Выполнение программы завершено!')
 
     def _save_attributes(self) -> None:
-        # этот метод должен сохранять текущее состояние планировщика. 
-
+        # этот метод должен сохранять текущее состояние планировщика.
+        with open('scheduler_data.pkl', 'wb') as file:
+            data = {
+                'state': self.state,
+                'logger': self.logger,
+                'pool_size': self.pool_size,
+                'active_tasks': self.active_tasks,
+                'delayed_tasks': self.delayed_tasks,
+                'finished_tasks': self.finished_tasks,
+                'jobs_names': self.jobs_names,
+                'jobs_restart': self.jobs_restart,
+            }
+            pickle.dump(data, file)
 
     def _init_attributes(self, pool_size: int) -> None:
         """Инициализация атрибутов."""
         # этот метод должен инициализировать атрибуты планировщика
+        if os.path.exists('scheduler_data.pkl'):
+            with open('scheduler_data.pkl', 'rb') as file:
+                data = pickle.load(file)
+            os.remove('scheduler_data.pkl')
+            self.state = data['state']
+            self.logger = data['logger']
+            self.pool_size = pool_size
+            self.active_tasks = data['active_tasks']
+            self.delayed_tasks = data['delayed_tasks']
+            self.finished_tasks = data['finished_tasks']
+            self.jobs_names = data['jobs_names']
+            self.jobs_restart = data['jobs_restart']
+        else:
+            self.pool_size = pool_size
+            self.active_tasks = []
+            self.delayed_tasks = []
+            self.finished_tasks = []
+            self.jobs_names = {}
+            self.jobs_restart = {}
 
     def schedule_soon(self, task: Job) -> None:
         """Поместить в очередь готовые к запуску задачи."""
@@ -78,7 +106,7 @@ class Scheduler:
                     self.jobs_restart[task.name] -= 1
                     self.logger.error(
                         f'Запуск задачи {self.active_tasks} завершился с '
-                        f'ошибкой  ---> {e} <---. '
+                        f'ошибкой ---> {e} <---. '
                         f'Kолличество оставшихся перезапусков '
                         f'{self.jobs_restart[task.name]}'
                     )
@@ -87,7 +115,7 @@ class Scheduler:
                     # сообщаем в лог об ошибке
                     self.logger.error(
                         f'Запуск задачи {self.active_tasks} завершился с '
-                        f'ошибкой --->  {e} <--- . '
+                        f'ошибкой ---> {e} <--- . '
                         f'Задача {task.name} '
                         f'была удалена из списка активных задач'
                     )
@@ -99,6 +127,14 @@ class Scheduler:
         """ Функция для сравнения требуемого времени запуска для task"""
         # сначала сравниваем приоритеты
         # если одинаковые приоритеты, то сравнение по времени запуска
+        if (task_1.priority < task_2.priority
+            or (task_1.priority == task_2.priority
+                and task_1.start_at > task_2.start_at)):
+            return -1
+        if (task_1.priority == task_2.priority
+                and task_1.start_at == task_2.start_at):
+            return 0
+        return 1
 
     def schedule_later(self, task: Job) -> None:
         """Поместить в очередь задачи, требующие задержку."""
@@ -111,8 +147,8 @@ class Scheduler:
             self.delayed_tasks.sort(key=functools.cmp_to_key(self._compare))
         else:
             self.logger.error(
-                f'Задача с именем {task.name} уже была запущена,'
-                ' измените имя задачи!'
+                f'Задача с именем {task.name} уже была запущена, '
+                'измените имя задачи!'
             )
 
     def check_delayed_tasks(self) -> None:
@@ -150,7 +186,12 @@ class Scheduler:
     def run(self) -> None:
         """Основной цикл программы."""
         # Пока есть задачи в одной из очередей
+        while self.active_tasks or self.delayed_tasks:
             # Проверяем есть ли задачи, которые надо сделать активными
+            self.check_delayed_tasks()
             # Проверяем есть ли задачи, которые надо удалить из активных
             # (лимит времени)
+            self.check_max_working_time()
+            if self.active_tasks:
                 # Запускаем активные задачи
+                self.run_active_tasks()
